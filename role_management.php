@@ -3,7 +3,7 @@ session_start();
 require_once '../assets/db_config.php';
 
 if (!isset($_SESSION['admin_logged_in'])) {
-    header("Location: login.php");
+    header("Location: index.php");
     exit();
 }
 ?>
@@ -18,38 +18,8 @@ if (!isset($_SESSION['admin_logged_in'])) {
 </head>
 <body class="min-h-screen bg-gray-100">
     <div class="flex">
-        <!-- Sidebar -->
-        <div class="w-64 bg-white shadow-lg h-screen fixed">
-            <div class="p-4 border-b">
-                <img src="../img/logosedco.svg" alt="SEDCO Logo" class="h-12 mx-auto">
-                <div class="mt-4 text-center">
-                    <p class="text-gray-600">Welcome, Admin</p>
-                </div>
-            </div>
-            <nav class="mt-4">
-                <a href="dashboard.php" class="block px-4 py-2 text-gray-600 hover:bg-gray-200">
-                    📊 Dashboard
-                </a>
-                <div class="px-4 py-2">
-                    <p class="text-sm font-semibold text-gray-600 mb-2">👥 Users</p>
-                    <a href="dashboard.php" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">View All Users</a>
-                    <a href="add_user.php" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">Add New User</a>
-                </div>
-                <div class="px-4 py-2">
-                    <p class="text-sm font-semibold text-gray-600 mb-2">🔐 Access Control</p>
-                    <a href="role_management.php" class="block pl-4 py-1 text-sm text-blue-600">Role Management</a>
-                    <a href="audit_logs.php" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">Audit Logs</a>
-                </div>
-                <div class="px-4 py-2">
-                    <p class="text-sm font-semibold text-gray-600 mb-2">⚙️ Settings</p>
-                    <a href="profile_settings.php" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">Profile Settings</a>
-                    <a href="system_preferences.php" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">System Preferences</a>
-                </div>
-                <a href="logout.php" class="block px-4 py-2 text-red-600 hover:bg-red-50 mt-4">
-                    🚪 Logout
-                </a>
-            </nav>
-        </div>
+        <!-- Include Sidebar -->
+        <?php include 'sidebar.php'; ?>
 
         <!-- Main Content -->
         <div class="ml-64 p-8 w-full">

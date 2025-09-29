@@ -1,131 +1,226 @@
 <?php
 session_start();
 require_once '../assets/db_config.php';
+require_once 'includes/functions.php';
 
-// Check if admin is logged in
-if (!isset($_SESSION['admin_logged_in'])) {
-    header("Location: login.php");
-    exit();
-}
+validateAdminSession();
 
 // Handle user deletion
 if (isset($_GET['delete'])) {
     $id = $_GET['delete'];
     $stmt = $conn->prepare("DELETE FROM users WHERE id = ?");
     $stmt->bind_param("i", $id);
-    $stmt->execute();
+    
+    if ($stmt->execute()) {
+        // After deletion, reorder IDs
+        $conn->query("SET @count = 0");
+        $conn->query("UPDATE users SET id = @count:= @count + 1");
+        $conn->query("ALTER TABLE users AUTO_INCREMENT = 1");
+        
+        logAuditTrail('User Deletion', "User ID: $id was deleted");
+        $success_message = "User deleted successfully!";
+    } else {
+        $error = "Error deleting user";
+    }
 }
 
-// Fetch all users
-$result = $conn->query("SELECT * FROM users ORDER BY id DESC");
+// Fetch statistics
+$total_users = $conn->query("SELECT COUNT(*) as count FROM users")->fetch_assoc()['count'];
+$total_departments = $conn->query("SELECT COUNT(DISTINCT department) as count FROM users")->fetch_assoc()['count'];
+$recent_activities = $conn->query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 5");
 
-// Count total users
-$totalUsers = $result->num_rows;
+// Fetch all users with search and pagination
+$search = isset($_GET['search']) ? $_GET['search'] : '';
+$page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
+$per_page = 10;
+$offset = ($page - 1) * $per_page;
+
+$where = '';
+$params = [];
+$types = '';
+
+if ($search) {
+    $where = "WHERE full_name LIKE ? OR department LIKE ? OR job_title LIKE ?";
+    $search_param = "%$search%";
+    $params = [$search_param, $search_param, $search_param];
+    $types = "sss";
+}
+
+// Get total records for pagination
+$count_sql = "SELECT COUNT(*) as total FROM users $where";
+if ($params) {
+    $stmt = $conn->prepare($count_sql);
+    $stmt->bind_param($types, ...$params);
+    $stmt->execute();
+    $total = $stmt->get_result()->fetch_assoc()['total'];
+} else {
+    $total = $conn->query($count_sql)->fetch_assoc()['total'];
+}
+
+// Get users with ordered IDs
+$sql = "SELECT * FROM users $where ORDER BY id ASC LIMIT ? OFFSET ?";
+$stmt = $conn->prepare($sql);
+
+if ($params) {
+    $params[] = $per_page;
+    $params[] = $offset;
+    $types .= "ii";
+    $stmt->bind_param($types, ...$params);
+} else {
+    $stmt->bind_param("ii", $per_page, $offset);
+}
+
+$stmt->execute();
+$users = $stmt->get_result();
+
+$total_pages = ceil($total / $per_page);
+
+include 'includes/header.php';
 ?>
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Dashboard - SEDCO Staff Directory</title>
-    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
-</head>
-<body class="min-h-screen bg-gray-100">
-    <div class="flex">
-        <!-- Sidebar -->
-        <div class="w-64 bg-white shadow-lg h-screen fixed">
-            <div class="p-4 border-b">
-                <img src="../img/logosedco.svg" alt="SEDCO Logo" class="h-12 mx-auto">
-                <div class="mt-4 text-center">
-                    <p class="text-gray-600">Welcome, Admin</p>
-                </div>
-            </div>
-            <nav class="mt-4">
-                <a href="#" class="block px-4 py-2 text-gray-800 bg-gray-200">
-                    📊 Dashboard
-                </a>
-                <div class="px-4 py-2">
-                    <p class="text-sm font-semibold text-gray-600 mb-2">👥 Users</p>
-                    <a href="dashboard.php" class="block pl-4 py-1 text-sm text-blue-600">View All Users</a>
-                    <a href="add_user.php" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">Add New User</a>
-                </div>
-                <div class="px-4 py-2">
-                    <p class="text-sm font-semibold text-gray-600 mb-2">🔐 Access Control</p>
-                    <a href="#" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">Role Management</a>
-                    <a href="#" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">Audit Logs</a>
-                </div>
-                <div class="px-4 py-2">
-                    <p class="text-sm font-semibold text-gray-600 mb-2">⚙️ Settings</p>
-                    <a href="#" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">Profile Settings</a>
-                    <a href="#" class="block pl-4 py-1 text-sm text-gray-600 hover:text-blue-600">System Preferences</a>
-                </div>
-                <a href="logout.php" class="block px-4 py-2 text-red-600 hover:bg-red-50 mt-4">
-                    🚪 Logout
-                </a>
-            </nav>
+<div class="flex">
+    <?php include 'sidebar.php'; ?>
+
+    <div class="ml-64 p-8 w-full">
+        <div class="mb-6">
+            <h1 class="text-2xl font-bold text-gray-900">Dashboard Overview</h1>
+            <p class="text-gray-600">Welcome to the SEDCO Staff Directory administration panel.</p>
         </div>
 
-        <!-- Main Content -->
-        <div class="ml-64 p-8 w-full">
-            <div class="mb-8">
-                <h1 class="text-2xl font-bold text-gray-900">Dashboard Overview</h1>
-                <p class="text-gray-600">Welcome to the SEDCO Staff Directory administration panel.</p>
-            </div>
-
-            <!-- Stats Cards -->
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                <div class="bg-white rounded-lg shadow p-6">
-                    <h3 class="text-gray-500 text-sm font-medium">Total Users</h3>
-                    <p class="text-2xl font-bold"><?php echo $totalUsers; ?></p>
-                </div>
-                <div class="bg-white rounded-lg shadow p-6">
-                    <h3 class="text-gray-500 text-sm font-medium">Active Users</h3>
-                    <p class="text-2xl font-bold"><?php echo $totalUsers; ?></p>
-                </div>
-                <div class="bg-white rounded-lg shadow p-6">
-                    <h3 class="text-gray-500 text-sm font-medium">Departments</h3>
-                    <p class="text-2xl font-bold">-</p>
-                </div>
-            </div>
-
-            <!-- Users Table -->
-            <div class="bg-white shadow rounded-lg">
-                <div class="px-4 py-5 sm:p-6">
-                    <div class="flex justify-between items-center mb-4">
-                        <h2 class="text-lg font-medium text-gray-900">Staff Directory</h2>
-                        <a href="add_user.php" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded">
-                            Add New User
-                        </a>
+        <!-- Stats Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+            <div class="stats-card">
+                <div class="flex items-center">
+                    <div class="stats-icon bg-blue-100">
+                        <i class="fas fa-users text-blue-600"></i>
                     </div>
-                    <table class="min-w-full divide-y divide-gray-200">
-                        <thead>
-                            <tr>
-                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
-                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
-                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Job Title</th>
-                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Department</th>
-                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody class="bg-white divide-y divide-gray-200">
-                            <?php while($row = $result->fetch_assoc()): ?>
-                            <tr>
-                                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><?php echo $row['id']; ?></td>
-                                <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900"><?php echo $row['full_name']; ?></td>
-                                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><?php echo $row['job_title']; ?></td>
-                                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><?php echo $row['department']; ?></td>
-                                <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                                    <a href="edit_user.php?id=<?php echo $row['id']; ?>" class="text-indigo-600 hover:text-indigo-900 mr-4">Edit</a>
-                                    <a href="?delete=<?php echo $row['id']; ?>" class="text-red-600 hover:text-red-900" onclick="return confirm('Are you sure you want to delete this user?')">Delete</a>
-                                </td>
-                            </tr>
-                            <?php endwhile; ?>
-                        </tbody>
-                    </table>
+                    <div class="ml-4">
+                        <p class="text-sm text-gray-500">Total Users</p>
+                        <h3 class="text-2xl font-bold text-gray-900"><?php echo $total_users; ?></h3>
+                    </div>
                 </div>
+            </div>
+            <div class="stats-card">
+                <div class="flex items-center">
+                    <div class="stats-icon bg-green-100">
+                        <i class="fas fa-building text-green-600"></i>
+                    </div>
+                    <div class="ml-4">
+                        <p class="text-sm text-gray-500">Departments</p>
+                        <h3 class="text-2xl font-bold text-gray-900"><?php echo $total_departments; ?></h3>
+                    </div>
+                </div>
+            </div>
+            <div class="stats-card">
+                <div class="flex items-center">
+                    <div class="stats-icon bg-purple-100">
+                        <i class="fas fa-clock text-purple-600"></i>
+                    </div>
+                    <div class="ml-4">
+                        <p class="text-sm text-gray-500">Recent Activities</p>
+                        <h3 class="text-2xl font-bold text-gray-900"><?php echo $recent_activities->num_rows; ?></h3>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Staff Directory -->
+        <div class="bg-white rounded-xl shadow-lg p-6">
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-xl font-bold text-gray-900">Staff Directory</h2>
+                <a href="add_user.php" class="btn-primary">
+                    <i class="fas fa-user-plus"></i>
+                    Add New User
+                </a>
+            </div>
+
+            <div class="mb-6">
+                <form method="GET" action="" class="flex gap-4">
+                    <div class="flex-1 relative">
+                        <input type="text" 
+                               name="search" 
+                               value="<?php echo htmlspecialchars($search); ?>" 
+                               placeholder="Search users..." 
+                               class="search-input pl-10">
+                        <span class="absolute left-3 top-3 text-gray-400">
+                            <i class="fas fa-search"></i>
+                        </span>
+                    </div>
+                    <button type="submit" class="btn-primary">Search</button>
+                </form>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="min-w-full">
+                    <thead>
+                        <tr>
+                            <th class="table-header">ID</th>
+                            <th class="table-header">Name</th>
+                            <th class="table-header">Job Title</th>
+                            <th class="table-header">Department</th>
+                            <th class="table-header text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                        <?php 
+                        $counter = ($page - 1) * $per_page + 1;
+                        while($row = $users->fetch_assoc()): 
+                        ?>
+                        <tr class="hover:bg-gray-50">
+                            <td class="table-cell font-medium"><?php echo $counter++; ?></td>
+                            <td class="table-cell"><?php echo htmlspecialchars($row['full_name']); ?></td>
+                            <td class="table-cell"><?php echo htmlspecialchars($row['job_title']); ?></td>
+                            <td class="table-cell"><?php echo htmlspecialchars($row['department']); ?></td>
+                            <td class="table-cell text-right">
+                                <a href="edit_user.php?id=<?php echo $row['id']; ?>" 
+                                   class="btn-icon text-blue-600 hover:text-blue-800">
+                                    <i class="fas fa-edit"></i>
+                                </a>
+                                <a href="?delete=<?php echo $row['id']; ?>" 
+                                   class="btn-icon text-red-600 hover:text-red-800 ml-3"
+                                   onclick="return confirm('Are you sure you want to delete this user?')">
+                                    <i class="fas fa-trash-alt"></i>
+                                </a>
+                            </td>
+                        </tr>
+                        <?php endwhile; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <?php if ($total_pages > 1): ?>
+            <div class="mt-6 flex justify-center">
+                <div class="flex space-x-1">
+                    <?php for ($i = 1; $i <= $total_pages; $i++): ?>
+                        <a href="?page=<?php echo $i; ?>&search=<?php echo urlencode($search); ?>" 
+                           class="pagination-link <?php echo $page === $i ? 'active' : ''; ?>">
+                            <?php echo $i; ?>
+                        </a>
+                    <?php endfor; ?>
+                </div>
+            </div>
+            <?php endif; ?>
+        </div>
+
+        <!-- Recent Activities -->
+        <div class="mt-8">
+            <h2 class="text-xl font-bold text-gray-900 mb-4">Recent Activities</h2>
+            <div class="space-y-4">
+                <?php while ($activity = $recent_activities->fetch_assoc()): ?>
+                <div class="activity-item">
+                    <div class="activity-icon">
+                        <i class="fas fa-history"></i>
+                    </div>
+                    <div class="activity-content">
+                        <p class="activity-title"><?php echo htmlspecialchars($activity['action']); ?></p>
+                        <p class="activity-details"><?php echo htmlspecialchars($activity['details']); ?></p>
+                        <p class="activity-time"><?php echo formatDate($activity['created_at']); ?></p>
+                    </div>
+                </div>
+                <?php endwhile; ?>
             </div>
         </div>
     </div>
-</body>
-</html>
+</div>
+
+<?php include 'includes/footer.php'; ?>
